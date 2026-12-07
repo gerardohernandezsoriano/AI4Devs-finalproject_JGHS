@@ -16,7 +16,16 @@ Puedes añadir adicionalmente la conversación completa como link o archivo adju
 
 ## 1. Descripción general del producto
 
-**Prompt 1:**
+**Prompt 1:Definición inicial del producto 
+Rol: Product Owner (PO o PDO) especialista en RRHH y reclutamiento: haz la descripcion
+para un proyecto nuevo llamado PostulaTrack. el poruyecto consiste en crear una aplicación
+web para pernosas en busqueda de trabajo de diferentes perfiles como: recien egresados,
+profesional que cambia de empleo, Persona desempleada, Persona en cambio de carrera, en el
+cual puedan dar seguimiento a sus postulaciones y que sea capaz de registrar, Cambiar de
+etapa, ver detalle, consultar seguimientos, ver métricas en caso de que exista tiempo
+considerar Pegar el texto de una vacante y prellenar empresa y puesto y Guardar contactos
+(reclutador, referido) por postulación, para esta aplicacione usaremos: Python, FastAPI,
+Jinja2, HTMX, PostgreSQL preguntame que mas necesitas saber para definir el proyecto
 
 **Prompt 2:**
 
@@ -28,7 +37,7 @@ Puedes añadir adicionalmente la conversación completa como link o archivo adju
 
 ### **2.1. Diagrama de arquitectura:**
 
-**Prompt 1:**
+**Prompt 1:el sistema constara de un Monolito modular en capas. Una sola aplicación FastAPI sirve las vistas HTML (renderizadas en servidor y con interactividad vía HTMX) y una API JSON. La lógica de negocio vive en una capa de servicios que comparten la web, la API y la CLI, así cada regla se implementa una sola vez. con  esta información crea el diagrama de arquitectura
 
 **Prompt 2:**
 
