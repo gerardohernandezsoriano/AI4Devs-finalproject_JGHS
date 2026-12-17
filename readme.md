@@ -38,7 +38,7 @@ https://github.com/gerardohernandezsoriano/AI4Devs-finalproject_JGHS
 
 Construir una aplicación web de un solo usuario que centralice las postulaciones, controle su avance por etapas con historial, avise qué procesos necesitan seguimiento y muestre métricas básicas de la búsqueda.
 
-**Alcance del MVP y fases posteriores:** el MVP es de un solo usuario y no incluye autenticación. La autenticación y el soporte multiusuario (módulo `auth`, sesión por cookie para la web y token Bearer para la API) quedan para una fase posterior. Mientras tanto, la privacidad de la información (N7) depende de que la aplicación se ejecute en local o en un servidor de uso personal. El diseño ya contempla esa fase: las tablas incluyen `user_id` y los servicios reciben el usuario actual, de modo que añadir `auth` no exigirá cambiar el modelo de datos ni las reglas de negocio.
+**Alcance del MVP y fases posteriores:** el MVP es de un solo usuario y no incluye autenticación. La autenticación y el soporte multiusuario (módulo `auth`, sesión por cookie para la web y token Bearer para la API) quedan para una fase posterior. Mientras tanto, la privacidad de la información (N7) se protege con una contraseña única de acceso al sitio publicado (sección 2.5), que no distingue usuarios. El diseño ya contempla esa fase: las tablas incluyen `user_id` y los servicios reciben el usuario actual, de modo que añadir `auth` no exigirá cambiar el modelo de datos ni las reglas de negocio.
 
 **Criterio de éxito del MVP:** el MVP se considera exitoso cuando:
 
@@ -165,7 +165,7 @@ AI4Devs-finalproject_JGHS/
 │   ├── core/                      # Núcleo compartido por todos los módulos
 │   │   ├── config.py              #   Configuración desde variables de entorno
 │   │   ├── database.py            #   Motor, sesión y transacciones (SQLAlchemy 2.0 + psycopg 3)
-│   │   ├── security.py            #   Hash de contraseñas, sesión, CSRF y token Bearer (post-MVP)
+│   │   ├── security.py            #   Contraseña de acceso al sitio y control de origen; hash, sesión y token Bearer (post-MVP)
 │   │   ├── dependencies.py        #   Dependencias de FastAPI (sesión de BD, usuario actual; en el MVP, el usuario único)
 │   │   └── errors.py              #   Excepciones de negocio y su traducción a HTML, JSON o consola
 │   ├── modules/                   # Un paquete por módulo de negocio
@@ -239,15 +239,111 @@ AI4Devs-finalproject_JGHS/
 
 ### **2.4. Infraestructura y despliegue**
 
-> Detalla la infraestructura del proyecto, incluyendo un diagrama en el formato que creas conveniente, y explica el proceso de despliegue que se sigue
+> Diseño previsto: se confirmará cuando exista el primer despliegue.
+
+```mermaid
+flowchart LR
+    DEV["Desarrollo local<br/>Docker Compose: PostgreSQL 16"]
+    USR["🌐 Navegador<br/>o cliente HTTP"]
+
+    subgraph GitHub
+        REPO["Repositorio<br/>rama main"]
+        CI["GitHub Actions<br/>ruff + pytest"]
+    end
+
+    subgraph Render["Render · servicio web"]
+        APP["Contenedor Docker<br/>Uvicorn + FastAPI<br/>contraseña de acceso"]
+    end
+
+    subgraph Neon
+        DB[("PostgreSQL 16")]
+    end
+
+    DEV -- "Pull Request" --> REPO
+    REPO --> CI
+    CI -- "pruebas en verde: despliegue" --> APP
+    USR -- "HTTPS" --> APP
+    APP -- "SQL sobre TLS" --> DB
+```
+
+| Entorno | Aplicación | Base de datos | Contraseña de acceso |
+|---|---|---|---|
+| **Local** | Uvicorn con recarga automática | PostgreSQL 16 en Docker Compose | Desactivada si no se configura |
+| **CI** | pytest en GitHub Actions | PostgreSQL 16 como servicio del workflow | La configuran las pruebas que la verifican |
+| **Producción** | Contenedor Docker en Render | PostgreSQL 16 en Neon | Obligatoria |
+
+**Proceso de despliegue**
+
+1. Se abre un Pull Request de `feature/<ticket>` a `main` y GitHub Actions ejecuta el lint y las pruebas.
+2. Al fusionar en `main`, Render construye la imagen del `Dockerfile` cuando las comprobaciones de CI terminan en verde.
+3. Al arrancar, el contenedor ejecuta `alembic upgrade head` y después Uvicorn. Si la migración falla, la versión nueva no llega a arrancar.
+4. Render comprueba `GET /health` antes de enviar tráfico a la versión nueva.
+5. Solo la primera vez, se ejecuta `postulatrack seed` desde el equipo local con la `DATABASE_URL` de Neon, para crear el usuario único y los datos de ejemplo.
+
+**Variables de entorno**
+
+| Variable | Uso |
+|---|---|
+| `ENVIRONMENT` | `local` o `production`. |
+| `DATABASE_URL` | Conexión a PostgreSQL. En producción incluye `sslmode=require`. |
+| `SITE_USERNAME` / `SITE_PASSWORD` | Credenciales únicas de acceso al sitio. |
+| `APP_TIMEZONE` | Zona horaria para mostrar fechas y calcular "hoy", porque el servidor puede estar en otra zona. |
+
+**Limitaciones de los planes gratuitos:** Render suspende la aplicación tras un periodo sin uso, por lo que la primera visita puede tardar. Neon limita el almacenamiento y las horas de cómputo, y también suspende la base de datos cuando está inactiva.
 
 ### **2.5. Seguridad**
 
-> Enumera y describe las prácticas de seguridad principales que se han implementado en el proyecto, añadiendo ejemplos si procede
+> Diseño previsto: se añadirán ejemplos del código cuando esté implementado.
+
+**Contraseña de acceso al sitio.** El MVP no tiene cuentas ni inicio de sesión, pero en producción todo el sitio queda detrás de una credencial única (HTTP Basic), para que los datos no sean públicos. No sustituye al módulo `auth` (post-MVP): no identifica a personas distintas y todas las operaciones siguen actuando sobre el usuario único.
+
+- Se comprueba en `core/security.py` para todas las rutas: web, API, archivos estáticos y `/docs`. La única excepción es `/health`, que solo responde si la aplicación está viva y no muestra datos.
+- Sin credenciales válidas responde `401` con la cabecera `WWW-Authenticate: Basic`.
+- Las credenciales se comparan en tiempo constante con `secrets.compare_digest`.
+- Con `ENVIRONMENT=production`, la aplicación no arranca si faltan `SITE_USERNAME` o `SITE_PASSWORD`. Así un error de configuración no deja el sitio abierto.
+
+**Otras prácticas**
+
+| Riesgo | Medida |
+|---|---|
+| Secretos expuestos | Van en variables de entorno. El repositorio solo contiene `.env.example`, sin valores reales. |
+| Tráfico interceptado | HTTPS entre el navegador y Render, y TLS entre la aplicación y Neon. |
+| Inyección SQL | Consultas parametrizadas con SQLAlchemy, nunca SQL construido con texto del usuario. |
+| XSS | Autoescape de Jinja2 activo. Los links de vacantes solo aceptan `http` y `https`. |
+| Peticiones falsificadas desde otro sitio (CSRF) | El navegador reenvía solo las credenciales HTTP Basic, así que las peticiones que modifican datos se rechazan con `403` si su cabecera `Origin` no corresponde al sitio. Los clientes que no envían `Origin`, como los scripts, no se ven afectados. |
+| Datos inválidos | Validación con Pydantic en la entrada y restricciones en la base de datos. |
+| Acceso a datos de otro usuario | Toda consulta filtra por `user_id`. Un recurso ajeno responde `404`, igual que uno inexistente. |
+| Datos personales en logs | Solo se registran identificadores y etapas, nunca notas, contactos ni credenciales. |
+
+La demo publicada solo debe contener datos de ejemplo.
 
 ### **2.6. Tests**
 
-> Describe brevemente algunos de los tests realizados
+> Plan de pruebas: se completará con ejemplos reales conforme se implementen las historias.
+
+Las pruebas usan pytest. Cada historia se considera terminada cuando todos sus criterios de aceptación (sección 5) tienen pruebas automáticas en verde. Primero se escriben las del servicio y después las del adaptador.
+
+| Nivel | Carpeta | Qué valida |
+|---|---|---|
+| **Unitarias** | `tests/unit/` | Reglas de negocio de los servicios, sin HTTP. |
+| **Integración · API** | `tests/integration/api/` | Contrato JSON de la sección 4: códigos de respuesta y cuerpos. |
+| **Integración · web** | `tests/integration/web/` | Páginas completas y fragmentos HTMX. |
+| **Integración · CLI** | `tests/integration/cli/` | Salida de `postulatrack followups`. |
+
+Las pruebas de integración usan PostgreSQL real, porque el modelo depende de tipos enumerados y restricciones `CHECK`.
+
+**Casos principales**
+
+| Área | Casos |
+|---|---|
+| **Registro (HU-01)** | Alta válida con su primer historial; empresa o puesto vacíos; fecha por defecto en `applied` y vacía en `saved`; posible duplicado con y sin confirmación. |
+| **Etapas (HU-02)** | Cambio válido; misma etapa sin historial; reapertura desde un cierre; salto de `saved` a `hr_interview` con fecha de hoy; descarte de `saved` a `withdrawn` sin fecha. |
+| **Seguimientos (HU-03)** | Vencido ayer, hoy y mañana; completado deja de aparecer; actualiza la última actividad; mismo resultado en web y CLI. |
+| **Métricas (HU-05)** | Conjunto conocido de postulaciones; sin postulaciones; entrevista que terminó en `rejected`; `saved` sin fecha no cuenta; extremos del rango de fechas. |
+| **Seguridad** | `401` sin credenciales en web, API y `/docs`; `/health` accesible; arranque fallido en producción sin credenciales; `403` con `Origin` ajeno; `404` para recursos de otro usuario. |
+| **Base de datos** | Restricciones de T-01 y migraciones de ida y vuelta (`upgrade` y `downgrade`). |
+
+GitHub Actions ejecuta `ruff check .`, `ruff format --check .` y `pytest` en cada push y Pull Request.
 
 ---
 
@@ -514,7 +610,7 @@ Las métricas se calculan sobre las postulaciones del usuario que tienen `applie
 
 ## 4. Especificación de la API
 
-API JSON versionada bajo `/api/v1`. Las vistas web (HTML con HTMX) no forman parte de este contrato: son otro adaptador que llama a los mismos servicios. En el MVP no hay autenticación: todas las operaciones actúan sobre el usuario único. La autenticación con token Bearer es post-MVP.
+API JSON versionada bajo `/api/v1`. Las vistas web (HTML con HTMX) no forman parte de este contrato: son otro adaptador que llama a los mismos servicios. En el MVP no hay autenticación de usuarios: todas las operaciones actúan sobre el usuario único. En producción, todas las rutas exigen además la contraseña de acceso al sitio (sección 2.5) y responden `401` sin ella; por ser común a toda la aplicación, no se repite en cada endpoint. La autenticación con token Bearer es post-MVP.
 
 ```yaml
 openapi: 3.1.0

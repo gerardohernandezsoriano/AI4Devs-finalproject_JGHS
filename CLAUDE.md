@@ -11,6 +11,7 @@ Es el proyecto final del curso AI4Devs, con entregas por fases (documentación, 
 ## Alcance del MVP
 
 - **Un solo usuario y sin autenticación.** El módulo `auth`, la sesión por cookie y el token Bearer son **post-MVP**. No los implementes salvo que se pida.
+- **Contraseña única del sitio.** En producción (Render + Neon), todo el sitio exige HTTP Basic con `SITE_USERNAME` y `SITE_PASSWORD`, salvo `/health`. No es el módulo `auth`: no hay cuentas ni sesión. Ver las secciones 2.4 y 2.5 de `readme.md`.
 - **Preparado para multiusuario.** Las tablas principales llevan `user_id` y los servicios reciben el usuario actual como parámetro. En el MVP, `core/dependencies.py` devuelve siempre el usuario único que crea `seed.py`.
 - **Historias del MVP:** registrar postulación (HU-01), cambiar etapa con historial (HU-02), seguimientos y vencidos (HU-03), y métricas (HU-05). Ver la sección 5 de `readme.md`.
 - **Opcional:** contactos y prellenado desde el texto de una vacante. Solo si se pide.
