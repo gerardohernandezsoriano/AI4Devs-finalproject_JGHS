@@ -40,6 +40,13 @@ Construir una aplicación web de un solo usuario que centralice las postulacione
 
 **Alcance del MVP y fases posteriores:** el MVP es de un solo usuario y no incluye autenticación. La autenticación y el soporte multiusuario (módulo `auth`, sesión por cookie para la web y token Bearer para la API) quedan para una fase posterior. Mientras tanto, la privacidad de la información (N7) depende de que la aplicación se ejecute en local o en un servidor de uso personal. El diseño ya contempla esa fase: las tablas incluyen `user_id` y los servicios reciben el usuario actual, de modo que añadir `auth` no exigirá cambiar el modelo de datos ni las reglas de negocio.
 
+**Criterio de éxito del MVP:** el MVP se considera exitoso cuando:
+
+1. Todos los criterios de aceptación de HU-01, HU-02, HU-03 y HU-05 tienen pruebas automáticas en verde.
+2. Una persona puede completar el flujo principal sin ayuda: registrar una postulación, cambiarla de etapa, añadir un seguimiento y consultar sus métricas.
+3. Registrar una postulación con los datos mínimos (empresa y puesto) toma menos de un minuto.
+4. El proyecto se instala y arranca en local siguiendo solo las instrucciones de la sección 1.4.
+
 
 ### **1.2. Características y funcionalidades principales:**
 
@@ -81,7 +88,7 @@ flowchart TB
             direction LR
             WEB["Web<br/>Routers HTML + Jinja2<br/>páginas y fragmentos HTMX<br/>sesión por cookie + CSRF (post-MVP)"]
             API["API JSON /api/v1<br/>Routers REST + Pydantic<br/>token Bearer (post-MVP)"]
-            CLI["CLI<br/>Comandos Typer<br/>seed, usuarios, exportar"]
+            CLI["CLI<br/>Comandos Typer<br/>seed, followups"]
         end
 
         subgraph Servicios["2 · Capa de servicios (lógica de negocio compartida)"]
@@ -131,7 +138,7 @@ flowchart TB
 
 | Componente            | Responsabilidad                                                                                                        | Tecnología                 |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| **Vistas HTML**       | Tablero por etapas, formularios, detalle, seguimientos y métricas. Devuelven páginas completas o fragmentos para HTMX. | Jinja2 + HTMX              |
+| **Vistas HTML**       | Lista con selector de etapa, formularios, detalle, seguimientos y métricas. Devuelven páginas completas o fragmentos para HTMX. | Jinja2 + HTMX              |
 | **API JSON**          | Contrato público y verificable (pruebas automáticas e integraciones futuras).                                          | FastAPI + Pydantic         |
 | **Capa de servicios** | Reglas de negocio: máquina de estados, cálculo de seguimientos vencidos y de métricas. No conoce HTTP.                 | Python                     |
 | **Acceso a datos**    | Modelos, sesiones y transacciones.                                                                                     | SQLAlchemy 2.0 + psycopg 3 |
@@ -164,12 +171,12 @@ AI4Devs-finalproject_JGHS/
 │   ├── modules/                   # Un paquete por módulo de negocio
 │   │   ├── auth/                  #   Inicio de sesión y emisión de tokens (post-MVP)
 │   │   ├── applications/          #   Postulaciones y etapas
-│   │   │   ├── web.py             #     Presentación: vistas HTML (tablero por etapas, formulario, detalle)
+│   │   │   ├── web.py             #     Presentación: vistas HTML (lista con selector de etapa, formulario, detalle)
 │   │   │   ├── api.py             #     Presentación: endpoints JSON /api/v1/applications
 │   │   │   ├── service.py         #     Servicios: alta, edición y cambio de etapa
 │   │   │   ├── stages.py          #     Servicios: máquina de estados (etapas y transiciones válidas)
 │   │   │   ├── repository.py      #     Datos: consultas y escrituras
-│   │   │   ├── models.py          #     Datos: modelos SQLAlchemy (applications, stage_history)
+│   │   │   ├── models.py          #     Datos: modelos SQLAlchemy (application, stage_history)
 │   │   │   └── schemas.py         #     Esquemas Pydantic de entrada y salida
 │   │   ├── follow_ups/            #   Seguimientos y cálculo de vencidos
 │   │   │   ├── web.py · api.py · service.py · repository.py · models.py · schemas.py
@@ -179,7 +186,7 @@ AI4Devs-finalproject_JGHS/
 │   │   └── contacts/              #   Contactos por postulación (opcional)
 │   ├── templates/                 # Plantillas Jinja2
 │   │   ├── base.html              #   Layout común (carga HTMX y Chart.js)
-│   │   ├── applications/          #   Páginas del módulo (tablero, detalle, formulario)
+│   │   ├── applications/          #   Páginas del módulo (lista, detalle, formulario)
 │   │   ├── follow_ups/
 │   │   ├── metrics/
 │   │   └── partials/              #   Fragmentos que devuelve HTMX (tarjeta, columna, historial, alertas)
@@ -246,34 +253,46 @@ AI4Devs-finalproject_JGHS/
 
 ## 3. Modelo de Datos
 
+**Convenciones de nombres**
+
+| Elemento | Convención | Ejemplo |
+|---|---|---|
+| Tablas | Singular, `snake_case` | `application`, `stage_history`, `follow_up` |
+| Llave primaria | `<tabla>_id`, `bigint` generado por identidad | `application_id` |
+| Llave foránea | Mismo nombre que la llave primaria a la que apunta | `follow_up.application_id` |
+| Tipos enumerados | `snake_case` | `job_source`, `stage` |
+| Modelos de Python | `PascalCase` | `Application`, `StageHistory`, `FollowUp` |
+
+La tabla de usuarios se llama `app_user` porque `user` es palabra reservada en PostgreSQL. Las fechas con hora se guardan en UTC (`timestamptz`) y se muestran en la zona horaria local.
+
 ### **3.1. Diagrama del modelo de datos:**
 ```mermaid
 erDiagram
-    USER ||--o{ APPLICATION : "tiene"
-    USER ||--o{ CONTACT : "tiene"
-    APPLICATION ||--o{ STAGE_HISTORY : "registra"
-    APPLICATION ||--o{ FOLLOW_UP : "tiene"
-    APPLICATION ||--o{ APPLICATION_CONTACT : "vincula"
-    CONTACT ||--o{ APPLICATION_CONTACT : "vincula"
+    app_user ||--o{ application : "tiene"
+    app_user ||--o{ contact : "tiene (opcional)"
+    application ||--o{ stage_history : "registra"
+    application ||--o{ follow_up : "tiene"
+    application ||--o{ application_contact : "vincula (opcional)"
+    contact ||--o{ application_contact : "vincula (opcional)"
 
-    USER {
-        bigInt idUser PK
-        varchar(100) name "NOT NULL"
-        varchar(255) email UK "NOT NULL"
-        varchar(255) password_hash "NOT NULL"
-        user_profile profile "NOT NULL"
+    app_user {
+        bigint user_id PK
+        varchar(100) name "NULL"
+        varchar(255) email UK "NULL"
+        user_profile profile "NULL"
         timestamptz created_at "NOT NULL DEFAULT now()"
-         timestamptz updated_at "NOT NULL DEFAULT now()"
+        timestamptz updated_at "NOT NULL DEFAULT now()"
     }
 
-    APPLICATION {
-        bigInt idApplication PK
-        bigInt idUser FK "NOT NULL"
+    application {
+        bigint application_id PK
+        bigint user_id FK "NOT NULL"
         varchar(150) company "NOT NULL"
         varchar(150) position "NOT NULL"
         varchar(500) job_url "NULL"
         job_source source "NOT NULL DEFAULT other"
-        date applied_at "NOT NULL"
+        date posted_at "NULL"
+        date applied_at "NULL"
         work_mode work_mode "NULL"
         varchar(150) location "NULL"
         numeric salary_min "NULL CHECK >= 0"
@@ -286,18 +305,18 @@ erDiagram
         timestamptz updated_at "NOT NULL DEFAULT now()"
     }
 
-    STAGE_HISTORY {
-        BigInt idStageHistory PK
-        bigInt idApplication FK "NOT NULL ON DELETE CASCADE"
+    stage_history {
+        bigint stage_history_id PK
+        bigint application_id FK "NOT NULL ON DELETE CASCADE"
         stage from_stage "NULL"
         stage to_stage "NOT NULL"
         varchar(500) note "NULL"
         timestamptz changed_at "NOT NULL DEFAULT now()"
     }
 
-    FOLLOW_UP {
-        BigInt idFollowUP PK
-        BigInt idApplication FK "NOT NULL ON DELETE CASCADE"
+    follow_up {
+        bigint follow_up_id PK
+        bigint application_id FK "NOT NULL ON DELETE CASCADE"
         follow_up_type type "NOT NULL"
         timestamptz occurred_at "NOT NULL"
         text description "NOT NULL"
@@ -305,150 +324,485 @@ erDiagram
         date next_action_due "NULL"
         boolean completed "NOT NULL DEFAULT false"
         timestamptz created_at "NOT NULL DEFAULT now()"
+        timestamptz updated_at "NOT NULL DEFAULT now()"
     }
 
-    CONTACT {
-        BigInt id PK
-        BigInt idUser FK "NOT NULL"
+    contact {
+        bigint contact_id PK
+        bigint user_id FK "NOT NULL"
         varchar(150) name "NOT NULL"
-        contact_type contact_type "NOT NULL"
+        contact_type type "NOT NULL"
         varchar(150) company "NULL"
         varchar(255) email "NULL"
         varchar(30) phone "NULL"
         varchar(500) linkedin_url "NULL"
         text notes "NULL"
+        timestamptz created_at "NOT NULL DEFAULT now()"
+        timestamptz updated_at "NOT NULL DEFAULT now()"
     }
 
-    APPLICATION_CONTACT {
-        BigInt idApplication PK,FK "ON DELETE CASCADE"
-        BigInt idContact PK,FK "ON DELETE CASCADE"
+    application_contact {
+        bigint application_id PK,FK "ON DELETE CASCADE"
+        bigint contact_id PK,FK "ON DELETE CASCADE"
     }
 ```
 
-  
-
-
-
 ### **3.2. Descripción de entidades principales:**
 
-> Recuerda incluir el máximo detalle de cada entidad, como el nombre y tipo de cada atributo, descripción breve si procede, claves primarias y foráneas, relaciones y tipo de relación, restricciones (unique, not null…), etc.
+#### `app_user` · Usuario
+
+Persona que usa la aplicación. En el MVP solo existe un registro, creado por `seed.py`, y `core/dependencies.py` lo devuelve como usuario actual. Su único propósito es servir de dueño de los datos para que añadir multiusuario no exija cambiar el modelo.
+
+| Columna | Tipo | Restricciones | Descripción |
+|---|---|---|---|
+| `user_id` | `bigint` | PK, identidad | Identificador del usuario. |
+| `name` | `varchar(100)` | NULL | Nombre para mostrar. |
+| `email` | `varchar(255)` | NULL, UNIQUE | Correo. Será obligatorio cuando exista autenticación. |
+| `profile` | `user_profile` | NULL | Perfil de búsqueda del usuario. |
+| `created_at` | `timestamptz` | NOT NULL, DEFAULT `now()` | Fecha de creación. |
+| `updated_at` | `timestamptz` | NOT NULL, DEFAULT `now()` | Fecha de última modificación. |
+
+*Post-MVP:* el módulo `auth` añadirá `password_hash varchar(255)` y hará obligatorio `email`, mediante una migración.
+
+**Relaciones:** 1:N con `application` y 1:N con `contact` (opcional).
+
+#### `application` · Postulación
+
+Una vacante a la que el usuario aplicó, o que guardó para aplicar después, con sus datos clave y su etapa actual.
+
+| Columna | Tipo | Restricciones | Descripción |
+|---|---|---|---|
+| `application_id` | `bigint` | PK, identidad | Identificador de la postulación. |
+| `user_id` | `bigint` | FK → `app_user`, NOT NULL | Dueño de la postulación. |
+| `company` | `varchar(150)` | NOT NULL | Empresa. |
+| `position` | `varchar(150)` | NOT NULL | Puesto. |
+| `job_url` | `varchar(500)` | NULL | Link de la vacante. |
+| `source` | `job_source` | NOT NULL, DEFAULT `other` | Dónde encontró la vacante. |
+| `posted_at` | `date` | NULL | Fecha de publicación de la vacante. |
+| `applied_at` | `date` | NULL | Fecha de postulación. Si el usuario no la indica, el servicio usa la fecha de hoy al registrar en `applied` y la deja vacía al registrar en `saved`. |
+| `work_mode` | `work_mode` | NULL | Modalidad de trabajo. |
+| `location` | `varchar(150)` | NULL | Ubicación. |
+| `salary_min` | `numeric` | NULL, CHECK `>= 0` | Salario mínimo ofrecido. |
+| `salary_max` | `numeric` | NULL, CHECK `>= salary_min` | Salario máximo ofrecido. |
+| `priority` | `priority` | NOT NULL, DEFAULT `medium` | Prioridad que le da el usuario. |
+| `current_stage` | `stage` | NOT NULL, DEFAULT `applied` | Etapa actual. Solo cambia a través del servicio de cambio de etapa. |
+| `notes` | `text` | NULL | Notas libres. |
+| `last_activity_at` | `timestamptz` | NOT NULL, DEFAULT `now()` | Última actividad: se actualiza al cambiar de etapa y al registrar un seguimiento. |
+| `created_at` | `timestamptz` | NOT NULL, DEFAULT `now()` | Fecha de creación. |
+| `updated_at` | `timestamptz` | NOT NULL, DEFAULT `now()` | Fecha de última modificación. |
+
+**Índices:** `(user_id, current_stage)` y `(user_id, last_activity_at)`.
+
+**Posibles duplicados:** no hay restricción `UNIQUE`, porque el usuario puede aplicar a dos vacantes distintas con el mismo puesto en la misma empresa. El servicio considera *posible duplicado* otra postulación del mismo usuario con la misma `company` y `position` (sin distinguir mayúsculas y minúsculas) y la misma `applied_at`. Las postulaciones sin `applied_at` no se comparan. Si hay coincidencia avisa, y el usuario decide si la guarda de todos modos (HU-01).
+
+**Relaciones:** N:1 con `app_user`; 1:N con `stage_history` y `follow_up`; N:M con `contact` a través de `application_contact` (opcional).
+
+#### `stage_history` · Historial de etapas
+
+Un registro por cada cambio de etapa de una postulación, incluido el registro inicial al crearla.
+
+| Columna | Tipo | Restricciones | Descripción |
+|---|---|---|---|
+| `stage_history_id` | `bigint` | PK, identidad | Identificador del registro. |
+| `application_id` | `bigint` | FK → `application`, NOT NULL, ON DELETE CASCADE | Postulación a la que pertenece. |
+| `from_stage` | `stage` | NULL | Etapa anterior. Es `NULL` solo en el registro inicial. |
+| `to_stage` | `stage` | NOT NULL | Etapa nueva. |
+| `note` | `varchar(500)` | NULL | Nota opcional del usuario. |
+| `changed_at` | `timestamptz` | NOT NULL, DEFAULT `now()` | Fecha y hora del cambio. |
+
+**Restricciones:** CHECK `from_stage IS DISTINCT FROM to_stage`, porque elegir la misma etapa no genera historial (HU-02).
+**Índices:** `(application_id, changed_at)`.
+**Relaciones:** N:1 con `application`. No tiene `user_id`: las consultas filtran por usuario mediante un join con `application`.
+
+#### `follow_up` · Seguimiento
+
+Cada interacción con la empresa (correo, llamada, mensaje, entrevista…) y, opcionalmente, la próxima acción pendiente con su fecha límite.
+
+| Columna | Tipo | Restricciones | Descripción |
+|---|---|---|---|
+| `follow_up_id` | `bigint` | PK, identidad | Identificador del seguimiento. |
+| `application_id` | `bigint` | FK → `application`, NOT NULL, ON DELETE CASCADE | Postulación a la que pertenece. |
+| `type` | `follow_up_type` | NOT NULL | Tipo de interacción. |
+| `occurred_at` | `timestamptz` | NOT NULL | Cuándo ocurrió la interacción. |
+| `description` | `text` | NOT NULL | Qué pasó. |
+| `next_action` | `varchar(255)` | NULL | Próxima acción a realizar. |
+| `next_action_due` | `date` | NULL | Fecha límite de la próxima acción. |
+| `completed` | `boolean` | NOT NULL, DEFAULT `false` | Si la próxima acción ya se realizó. |
+| `created_at` | `timestamptz` | NOT NULL, DEFAULT `now()` | Fecha de creación. |
+| `updated_at` | `timestamptz` | NOT NULL, DEFAULT `now()` | Fecha de última modificación. |
+
+**Seguimiento vencido:** `next_action_due < hoy` (en la zona horaria local) y `completed = false`.
+**Índices:** `(application_id, occurred_at)` y `(next_action_due)` filtrado por `completed = false`.
+**Relaciones:** N:1 con `application`. No tiene `user_id`: las consultas filtran por usuario mediante un join con `application`.
+
+#### `contact` · Contacto (opcional)
+
+Reclutadores y referidos del usuario. Forma parte de la funcionalidad opcional y solo se implementa si hay tiempo.
+
+| Columna | Tipo | Restricciones | Descripción |
+|---|---|---|---|
+| `contact_id` | `bigint` | PK, identidad | Identificador del contacto. |
+| `user_id` | `bigint` | FK → `app_user`, NOT NULL | Dueño del contacto. |
+| `name` | `varchar(150)` | NOT NULL | Nombre. |
+| `type` | `contact_type` | NOT NULL | Tipo de contacto. |
+| `company` | `varchar(150)` | NULL | Empresa donde trabaja. |
+| `email` | `varchar(255)` | NULL | Correo. |
+| `phone` | `varchar(30)` | NULL | Teléfono. |
+| `linkedin_url` | `varchar(500)` | NULL | Perfil de LinkedIn. |
+| `notes` | `text` | NULL | Notas libres. |
+| `created_at` | `timestamptz` | NOT NULL, DEFAULT `now()` | Fecha de creación. |
+| `updated_at` | `timestamptz` | NOT NULL, DEFAULT `now()` | Fecha de última modificación. |
+
+**Relaciones:** N:1 con `app_user`; N:M con `application` a través de `application_contact`.
+
+#### `application_contact` · Postulación–contacto (opcional)
+
+Tabla intermedia de la relación N:M entre postulaciones y contactos.
+
+| Columna | Tipo | Restricciones | Descripción |
+|---|---|---|---|
+| `application_id` | `bigint` | PK, FK → `application`, ON DELETE CASCADE | Postulación. |
+| `contact_id` | `bigint` | PK, FK → `contact`, ON DELETE CASCADE | Contacto. |
+
+#### Tipos enumerados
+
+Los valores se guardan en inglés; la interfaz muestra la etiqueta en español.
+
+| Enum | Valores |
+|---|---|
+| `user_profile` | `recent_graduate` (Recién egresado), `job_changer` (Cambio de empleo), `unemployed` (Desempleado), `career_changer` (Cambio de carrera) |
+| `job_source` | `linkedin`, `occ`, `indeed`, `company_site`, `referral`, `other` |
+| `work_mode` | `remote` (Remoto), `hybrid` (Híbrido), `onsite` (Presencial) |
+| `priority` | `low` (Baja), `medium` (Media), `high` (Alta) |
+| `follow_up_type` | `email` (Correo), `call` (Llamada), `message` (Mensaje), `interview` (Entrevista), `other` (Otro) |
+| `contact_type` *(opcional)* | `recruiter` (Reclutador), `referral` (Referido), `other` (Otro) |
+
+**Etapas (`stage`).** La máquina de estados vive en `modules/applications/stages.py`. Se permite cualquier transición entre etapas distintas: avanzar, saltar, retroceder o reabrir (HU-02).
+
+| Valor | Etiqueta | Grupo |
+|---|---|---|
+| `saved` | Guardada | En proceso |
+| `applied` | Aplicado | En proceso |
+| `in_review` | En revisión | En proceso |
+| `hr_interview` | Entrevista RR. HH. | En proceso |
+| `technical_interview` | Entrevista técnica | En proceso |
+| `assessment` | Evaluación | En proceso |
+| `offer` | Oferta | En proceso |
+| `hired` | Contratado | Cierre positivo |
+| `rejected` | Rechazado | Cierre negativo |
+| `withdrawn` | Retirado | Cierre negativo |
+| `no_response` | Sin respuesta | Cierre negativo |
+
+**Etapa inicial:** al registrar una postulación el usuario elige `applied` (por defecto) o `saved` (vacante guardada sin aplicar todavía).
+
+**Fecha de postulación de una vacante guardada:** una postulación en `saved` puede no tener `applied_at`. Al pasar a cualquier otra etapa, excepto `withdrawn` y `no_response`, si sigue vacía toma la fecha de hoy; si ya tenía una, se conserva. Así, una vacante descartada sin haber aplicado sigue sin contar en las métricas.
+
+#### Definición de las métricas
+
+Las métricas se calculan sobre las postulaciones del usuario que tienen `applied_at`; las vacantes guardadas sin aplicar no cuentan. "Alguna vez" significa que la etapa aparece como `to_stage` en `stage_history`, aunque la etapa actual sea otra.
+
+| Métrica | Campo en la API | Definición |
+|---|---|---|
+| Total | `total_applications` | Número de postulaciones con `applied_at`. |
+| Tasa de respuesta | `response_rate` | Postulaciones que alguna vez llegaron a `in_review`, `hr_interview`, `technical_interview`, `assessment`, `offer`, `hired` o `rejected`, divididas entre el total. Vale 0 si el total es 0. |
+| Entrevistas | `interviews` | Postulaciones que alguna vez pasaron por `hr_interview` o `technical_interview`. Cada postulación cuenta una sola vez; `assessment` no cuenta como entrevista. |
+| Ofertas | `offers` | Postulaciones que alguna vez llegaron a `offer` o `hired`. Cada postulación cuenta una sola vez. |
+
+**Filtro de fechas:** `date_from` y `date_to` se aplican sobre `applied_at`, ambos inclusive.
 
 ---
 
 ## 4. Especificación de la API
 
+API JSON versionada bajo `/api/v1`. Las vistas web (HTML con HTMX) no forman parte de este contrato: son otro adaptador que llama a los mismos servicios. En el MVP no hay autenticación: todas las operaciones actúan sobre el usuario único. La autenticación con token Bearer es post-MVP.
+
 ```yaml
 openapi: 3.1.0
 info:
-  title: PostulaTrack
+  title: PostulaTrack API
   version: 0.1.0
-  description: Endpoints principales de PostulaTrack. Responden HTML para HTMX.
+  description: >
+    API JSON de PostulaTrack. MVP de un solo usuario y sin autenticación;
+    todas las operaciones actúan sobre el usuario único.
 servers:
-  - url: http://localhost:8000
+  - url: http://localhost:8000/api/v1
+
 components:
-  securitySchemes:
-    sessionCookie:
-      type: apiKey
-      in: cookie
-      name: session
   parameters:
-    CsrfToken:
-      name: X-CSRF-Token
-      in: header
+    ApplicationId:
+      name: application_id
+      in: path
       required: true
-      schema: { type: string }
-    HxRequest:
-      name: HX-Request
-      in: header
-      required: false
-      schema: { type: string, enum: ["true"] }
+      schema: { type: integer }
+    FollowUpId:
+      name: follow_up_id
+      in: path
+      required: true
+      schema: { type: integer }
+  responses:
+    NotFound:
+      description: El recurso no existe o no pertenece al usuario.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ValidationError:
+      description: Datos inválidos.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
   schemas:
     Stage:
       type: string
       enum: [saved, applied, in_review, hr_interview, technical_interview,
              assessment, offer, hired, rejected, withdrawn, no_response]
-security:
-  - sessionCookie: []
+    FollowUpType:
+      type: string
+      enum: [email, call, message, interview, other]
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: { type: string }
+        code:   { type: string }
+    ApplicationCreate:
+      type: object
+      required: [company, position]
+      properties:
+        company:     { type: string, maxLength: 150 }
+        position:    { type: string, maxLength: 150 }
+        applied_at:  { type: [string, 'null'], format: date, description: "Si se omite: la fecha de hoy con initial_stage applied, o null con saved." }
+        posted_at:   { type: string, format: date, description: "Fecha de publicación de la vacante." }
+        job_url:     { type: string, format: uri, maxLength: 500 }
+        source:      { type: string, enum: [linkedin, occ, indeed, company_site, referral, other], default: other }
+        work_mode:   { type: string, enum: [remote, hybrid, onsite] }
+        location:    { type: string, maxLength: 150 }
+        salary_min:  { type: number, minimum: 0 }
+        salary_max:  { type: number, minimum: 0 }
+        priority:    { type: string, enum: [low, medium, high], default: medium }
+        initial_stage:
+          type: string
+          enum: [saved, applied]
+          default: applied
+          description: "Etapa inicial elegida en el formulario: applied (por defecto) o saved."
+        notes:       { type: string }
+        confirm_duplicate:
+          type: boolean
+          default: false
+          description: "true para guardar aunque exista un posible duplicado."
+    Application:
+      allOf:
+        - $ref: '#/components/schemas/ApplicationCreate'
+        - type: object
+          properties:
+            application_id:   { type: integer }
+            current_stage:    { $ref: '#/components/schemas/Stage' }
+            last_activity_at: { type: string, format: date-time }
+            created_at:       { type: string, format: date-time }
+            updated_at:       { type: string, format: date-time }
+    StageHistory:
+      type: object
+      properties:
+        stage_history_id: { type: integer }
+        from_stage:       { oneOf: [{ $ref: '#/components/schemas/Stage' }, { type: 'null' }] }
+        to_stage:         { $ref: '#/components/schemas/Stage' }
+        note:             { type: [string, 'null'] }
+        changed_at:       { type: string, format: date-time }
+    ApplicationDetail:
+      allOf:
+        - $ref: '#/components/schemas/Application'
+        - type: object
+          properties:
+            stage_history:
+              type: array
+              description: Orden cronológico inverso.
+              items: { $ref: '#/components/schemas/StageHistory' }
+            follow_ups:
+              type: array
+              items: { $ref: '#/components/schemas/FollowUp' }
+    PossibleDuplicate:
+      type: object
+      properties:
+        detail:     { type: string }
+        code:       { type: string, enum: [possible_duplicate] }
+        duplicates:
+          type: array
+          items: { $ref: '#/components/schemas/Application' }
+    StageChange:
+      type: object
+      required: [to_stage]
+      properties:
+        to_stage: { $ref: '#/components/schemas/Stage' }
+        note:     { type: string, maxLength: 500 }
+    FollowUpCreate:
+      type: object
+      required: [type, occurred_at, description]
+      properties:
+        type:            { $ref: '#/components/schemas/FollowUpType' }
+        occurred_at:     { type: string, format: date-time }
+        description:     { type: string }
+        next_action:     { type: string, maxLength: 255 }
+        next_action_due: { type: string, format: date }
+    FollowUp:
+      allOf:
+        - $ref: '#/components/schemas/FollowUpCreate'
+        - type: object
+          properties:
+            follow_up_id:   { type: integer }
+            application_id: { type: integer }
+            completed:      { type: boolean }
+            overdue:        { type: boolean }
+            created_at:     { type: string, format: date-time }
+            updated_at:     { type: string, format: date-time }
+    FollowUpUpdate:
+      type: object
+      required: [completed]
+      properties:
+        completed: { type: boolean }
+    Metrics:
+      type: object
+      description: "Definición de cada métrica en la sección 3.2. Solo cuentan las postulaciones con applied_at."
+      properties:
+        total_applications: { type: integer }
+        response_rate:      { type: number, minimum: 0, maximum: 1 }
+        interviews:         { type: integer }
+        offers:             { type: integer }
 
 paths:
   /applications:
     post:
-      summary: Registrar una postulación
-      parameters:
-        - $ref: '#/components/parameters/CsrfToken'
-        - $ref: '#/components/parameters/HxRequest'
+      summary: Registrar una postulación (HU-01)
       requestBody:
         required: true
         content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              required: [company, position, applied_at]
-              properties:
-                company:     { type: string, maxLength: 150 }
-                position:    { type: string, maxLength: 150 }
-                applied_at:  { type: string, format: date }
-                job_url:     { type: string, format: uri, maxLength: 500 }
-                source:      { type: string, enum: [linkedin, occ, indeed, company_site, referral, other] }
-                work_mode:   { type: string, enum: [remote, hybrid, onsite] }
-                location:    { type: string, maxLength: 150 }
-                salary_min:  { type: number, minimum: 0 }
-                salary_max:  { type: number, minimum: 0 }
-                priority:    { type: string, enum: [low, medium, high], default: medium }
-                initial_stage:
-                  type: string
-                  enum: [saved, applied]
-                  default: applied
-                notes:       { type: string }
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplicationCreate' }
       responses:
         '201':
-          description: Postulación creada. Devuelve el fragmento de la fila para insertarla en la lista.
+          description: Postulación creada en la etapa inicial, con su primer registro de historial.
           content:
-            text/html: {}
-        '303':
-          description: Sin HTMX, redirige al detalle de la postulación creada.
-        '401':
-          description: Sin sesión activa.
-        '422':
-          description: Datos inválidos. Devuelve el formulario con los mensajes de error.
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+        '409':
+          description: Posible duplicado y `confirm_duplicate` es false. No se guarda nada.
           content:
-            text/html: {}
+            application/json:
+              schema: { $ref: '#/components/schemas/PossibleDuplicate' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    get:
+      summary: Listar postulaciones
+      parameters:
+        - name: stage
+          in: query
+          schema: { $ref: '#/components/schemas/Stage' }
+      responses:
+        '200':
+          description: Postulaciones del usuario, ordenadas por última actividad (más reciente primero).
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Application' }
+
+  /applications/{application_id}:
+    get:
+      summary: Detalle de una postulación con historial y seguimientos
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+      responses:
+        '200':
+          description: Detalle de la postulación.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplicationDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /applications/{application_id}/stage:
     patch:
-      summary: Cambiar la etapa de una postulación
+      summary: Cambiar la etapa de una postulación (HU-02)
       parameters:
-        - name: application_id
-          in: path
-          required: true
-          schema: { type: integer }
-        - $ref: '#/components/parameters/CsrfToken'
-        - $ref: '#/components/parameters/HxRequest'
+        - $ref: '#/components/parameters/ApplicationId'
       requestBody:
         required: true
         content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              required: [to_stage]
-              properties:
-                to_stage: { $ref: '#/components/schemas/Stage' }
-                note:     { type: string, maxLength: 500 }
+          application/json:
+            schema: { $ref: '#/components/schemas/StageChange' }
       responses:
         '200':
-          description: Etapa actualizada (o sin cambios si es la misma). Devuelve el fragmento con la etapa e historial actualizados.
+          description: Etapa actualizada, o sin cambios si es la misma (no se crea historial).
           content:
-            text/html: {}
-        '401':
-          description: Sin sesión activa.
-        '404':
-          description: La postulación no existe o no pertenece al usuario.
-        '422':
-          description: Etapa inválida.
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplicationDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /applications/{application_id}/follow-ups:
+    post:
+      summary: Registrar un seguimiento (HU-03)
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FollowUpCreate' }
+      responses:
+        '201':
+          description: Seguimiento creado. Actualiza `last_activity_at` de la postulación.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FollowUp' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    get:
+      summary: Listar los seguimientos de una postulación (HU-03)
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+      responses:
+        '200':
+          description: Seguimientos de la postulación en orden cronológico inverso.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FollowUp' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /follow-ups/{follow_up_id}:
+    patch:
+      summary: Marcar un seguimiento como completado o pendiente (HU-03)
+      parameters:
+        - $ref: '#/components/parameters/FollowUpId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FollowUpUpdate' }
+      responses:
+        '200':
+          description: Seguimiento actualizado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FollowUp' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /follow-ups/overdue:
+    get:
+      summary: Seguimientos vencidos del usuario (HU-03)
+      description: "Vencido: next_action_due < hoy (zona horaria local) y completed = false."
+      responses:
+        '200':
+          description: Seguimientos vencidos, del más antiguo al más reciente según `next_action_due`.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FollowUp' }
 
   /metrics:
     get:
-      summary: Panel de métricas del usuario
+      summary: Métricas del usuario (HU-05)
+      description: "date_from y date_to filtran por applied_at, ambos inclusive."
       parameters:
         - name: date_from
           in: query
@@ -456,29 +810,40 @@ paths:
         - name: date_to
           in: query
           schema: { type: string, format: date }
-        - $ref: '#/components/parameters/HxRequest'
       responses:
         '200':
-          description: Página de métricas, o solo el contenedor de métricas si es una petición HTMX (al cambiar el filtro de fechas).
+          description: Métricas calculadas. Con cero postulaciones, todas valen 0.
           content:
-            text/html: {}
-        '401':
-          description: Sin sesión activa.
+            application/json:
+              schema: { $ref: '#/components/schemas/Metrics' }
+        '422': { $ref: '#/components/responses/ValidationError' }
 ```
 
 ---
 
 ## 5. Historias de Usuario
 
-> 
+> Las etapas se nombran con su valor en código y su etiqueta en español (sección 3.2). HU-04 queda reservada.
 
 **Historia de Usuario 1**
-**HU-01: Registrar postulación** · Prioridad: Alta
-Como persona en búsqueda de empleo, quiero registrar una postulación con empresa, puesto, link y fecha para tener todas mis postulaciones centralizadas.
+**HU-01 · Registrar una postulación**
 
-- **Dado** el formulario de alta, **cuando** envío empresa y puesto válidos, **entonces** la postulación se guarda en estado `APLICADO` y aparece en esa columna del tablero.
-- **Dado** que falta la empresa o el puesto, **cuando** envío el formulario, **entonces** veo un error de validación y no se guarda nada.
-- **Dado** que ya existe la misma empresa, puesto y fecha, **cuando** intento registrarla de nuevo, **entonces** se rechaza con un aviso de duplicado.
+> **Como** persona en búsqueda de empleo,
+> **quiero** registrar una postulación con empresa, puesto, link, fecha de postulación y, si la conozco, fecha de publicación,
+> **para** tener todas mis postulaciones centralizadas.
+
+- **Prioridad:** Alta (MVP)
+- **Dependencias:** ninguna
+
+**Criterios de aceptación**
+
+1. **Dado** el formulario de alta, **cuando** envío empresa y puesto válidos, **entonces** la postulación se guarda en la etapa elegida en el selector de etapa inicial y aparece en la lista.
+2. **Dado** el selector de etapa inicial, **cuando** abro el formulario, **entonces** solo ofrece `applied` (Aplicado), preseleccionada, y `saved` (Guardada).
+3. **Dado** que falta la empresa o el puesto, **cuando** envío el formulario, **entonces** veo un error de validación y no se guarda nada.
+4. **Dado** que no indico la fecha de postulación, **cuando** guardo, **entonces** se usa la fecha de hoy si la etapa inicial es `applied`, o queda vacía si es `saved`.
+5. **Dado** que ya existe una postulación con la misma empresa y puesto (sin distinguir mayúsculas y minúsculas) y la misma fecha de postulación, **cuando** envío el formulario, **entonces** veo un aviso de posible duplicado y no se guarda nada hasta que confirme.
+6. **Dado** el aviso de posible duplicado, **cuando** confirmo que es otra vacante, **entonces** la postulación se guarda.
+7. **Dado** que se registra una postulación, **cuando** se guarda, **entonces** se crea su primer registro de historial, sin etapa anterior y con la etapa inicial.
 
 **Historia de Usuario 2**
 **HU-02 · Cambiar la etapa de una postulación**
@@ -487,24 +852,56 @@ Como persona en búsqueda de empleo, quiero registrar una postulación con empre
 > **quiero** cambiar la etapa de una postulación cuando el proceso avanza o se cierra,
 > **para** saber siempre en qué punto está cada proceso y tener su historial.
 
-- **Prioridad:** Alta (MVP) · 
+- **Prioridad:** Alta (MVP)
 - **Dependencias:** HU-01
 
 **Criterios de aceptación**
 
 1. **Dado** que veo mi lista o el detalle de una postulación, **cuando** elijo una etapa nueva en el selector, **entonces** la etapa se actualiza sin recargar la página.
-2. **Dado** cualquier etapa actual, **cuando** elijo cualquier otra etapa o estado de cierre (Rechazado, Retirado, Sin respuesta), **entonces** el cambio se permite (avanzar, saltar, retroceder o reabrir).
+2. **Dado** cualquier etapa actual, **cuando** elijo cualquier otra etapa, incluidos los cierres `hired` (Contratado), `rejected` (Rechazado), `withdrawn` (Retirado) y `no_response` (Sin respuesta), **entonces** el cambio se permite (avanzar, saltar, retroceder o reabrir).
 3. **Dado** un cambio de etapa, **cuando** se guarda, **entonces** se crea un registro de historial con etapa anterior, etapa nueva, fecha y hora, y la nota opcional que escribí.
 4. **Dado** que elijo la misma etapa actual, **cuando** se envía, **entonces** no se crea ningún registro de historial.
 5. **Dado** un cambio de etapa, **cuando** se guarda, **entonces** se actualiza la fecha de última actividad de la postulación.
 6. **Dado** que abro el detalle, **entonces** veo el historial completo en orden cronológico inverso.
+7. **Dado** una postulación en `saved` (Guardada) sin fecha de postulación, **cuando** la paso a cualquier otra etapa que no sea `withdrawn` (Retirado) ni `no_response` (Sin respuesta), **entonces** la fecha de postulación toma la fecha de hoy; si ya tenía una, se conserva.
+8. **Dado** una postulación en `saved` (Guardada) sin fecha de postulación, **cuando** la paso a `withdrawn` (Retirado) o `no_response` (Sin respuesta), **entonces** la fecha de postulación sigue vacía.
 
 **Historia de Usuario 3**
-HU-05: Métricas · Prioridad: Media Como persona en búsqueda de empleo, quiero ver métricas básicas (total, tasa de respuesta, entrevistas, ofertas) para evaluar si mi estrategia de búsqueda funciona.
+**HU-03 · Registrar seguimientos y ver los vencidos**
 
-Dado un conjunto conocido de postulaciones, cuando abro el panel, entonces cada métrica coincide con su definición en la sección 4.7.
-Dado que no hay postulaciones, cuando abro el panel, entonces todas las métricas valen 0 o están vacías, sin errores.
-Dado una postulación que pasó por ENTREVISTA y terminó en RECHAZADO, cuando calculo las entrevistas, entonces sí cuenta.
+> **Como** persona en búsqueda de empleo,
+> **quiero** registrar cada interacción con la empresa y la próxima acción que debo hacer,
+> **para** no olvidar dar seguimiento ni perder el contexto de cada proceso.
+
+- **Prioridad:** Alta (MVP)
+- **Dependencias:** HU-01
+
+**Criterios de aceptación**
+
+1. **Dado** el detalle de una postulación, **cuando** registro un seguimiento con tipo, fecha y descripción, **entonces** se guarda y aparece en sus seguimientos en orden cronológico inverso.
+2. **Dado** que falta el tipo, la fecha o la descripción, **cuando** envío el formulario, **entonces** veo un error de validación y no se guarda nada.
+3. **Dado** un seguimiento nuevo, **cuando** se guarda, **entonces** se actualiza la fecha de última actividad de la postulación.
+4. **Dado** un seguimiento con próxima acción no completada cuya fecha límite es anterior a hoy, **cuando** abro la vista de seguimientos o ejecuto `postulatrack followups`, **entonces** aparece como vencido.
+5. **Dado** un seguimiento con fecha límite hoy o en el futuro, **cuando** consulto los vencidos, **entonces** no aparece.
+6. **Dado** un seguimiento vencido, **cuando** lo marco como completado, **entonces** deja de aparecer en los vencidos.
+
+**Historia de Usuario 4**
+**HU-05 · Ver métricas de la búsqueda**
+
+> **Como** persona en búsqueda de empleo,
+> **quiero** ver métricas básicas (total, tasa de respuesta, entrevistas y ofertas),
+> **para** evaluar si mi estrategia de búsqueda funciona.
+
+- **Prioridad:** Media (MVP)
+- **Dependencias:** HU-01, HU-02
+
+**Criterios de aceptación**
+
+1. **Dado** un conjunto conocido de postulaciones, **cuando** abro el panel, **entonces** cada métrica coincide con su definición de la sección 3.2.
+2. **Dado** que no hay postulaciones, **cuando** abro el panel, **entonces** todas las métricas valen 0 o están vacías, sin errores.
+3. **Dado** una postulación que pasó por una etapa de entrevista y terminó en `rejected` (Rechazado), **cuando** calculo las entrevistas, **entonces** sí cuenta.
+4. **Dado** una vacante en `saved` (Guardada) sin fecha de postulación, **cuando** abro el panel, **entonces** no cuenta en ninguna métrica.
+5. **Dado** un rango de fechas, **cuando** filtro el panel, **entonces** solo cuentan las postulaciones cuya fecha de postulación está dentro del rango, incluidos los extremos.
 
 ---
 
@@ -521,19 +918,19 @@ Dado una postulación que pasó por ENTREVISTA y terminó en RECHAZADO, cuando c
 | **Historia** | HU-01, HU-02 |
 | **Prioridad** | Alta |
 | **Estimación** | 3 puntos |
-| **Dependencias** | Proyecto base con conexión a PostgreSQL y modelo `users` creado |
+| **Dependencias** | Proyecto base con conexión a PostgreSQL y tabla `app_user` creada |
 
-**Descripción.** Crear los modelos SQLAlchemy y la migración de Alembic para las tablas `applications` y `stage_history` y los enums asociados, según la sección 3.
+**Descripción.** Crear los modelos SQLAlchemy y la migración de Alembic para las tablas `application` y `stage_history` y los enums asociados, según la sección 3.
 
 **Tareas**
 
-1. Definir los enums `job_source`, `work_mode`, `priority` y `stage` como `enum.StrEnum` de Python y tipos `ENUM` de PostgreSQL.
-2. Crear el modelo `Application` con todas las columnas, valores por defecto y restricciones `CHECK` de salario.
+1. Definir los enums `job_source`, `work_mode`, `priority` y `stage` como `enum.StrEnum` de Python y tipos `ENUM` de PostgreSQL. `stage` y sus grupos viven en `modules/applications/stages.py`.
+2. Crear el modelo `Application` en `modules/applications/models.py` con todas las columnas (incluidas `posted_at` y `applied_at`, ambas opcionales y sin valor por defecto en la base de datos), valores por defecto y restricciones `CHECK` de salario.
 3. Crear el modelo `StageHistory` con FK `ON DELETE CASCADE` y `CHECK (from_stage IS DISTINCT FROM to_stage)`.
-4. Definir relaciones: `User.applications`, `Application.stage_history` (ordenada por `changed_at` desc).
+4. Definir relaciones: `AppUser.applications` y `Application.stage_history` (ordenada por `changed_at` desc).
 5. Crear índices `(user_id, current_stage)`, `(user_id, last_activity_at)` y `(application_id, changed_at)`.
 6. Generar la migración con `alembic revision --autogenerate`, revisarla a mano e incluir la creación y eliminación de los enums en `upgrade`/`downgrade`.
-7. Añadir a `seed.py` 10 postulaciones de ejemplo en distintas etapas con su historial.
+7. Añadir a `seed.py` 10 postulaciones de ejemplo en distintas etapas con su historial, incluida al menos una en `saved` sin `applied_at`, todas del usuario único.
 
 **Criterios de aceptación**
 
@@ -549,7 +946,7 @@ Dado una postulación que pasó por ENTREVISTA y terminó en RECHAZADO, cuando c
 - PR aprobado con CI en verde.
 
 **Ticket 2**
-### T-02 · [Backend] Servicio y endpoint para cambiar la etapa de una postulación
+### T-02 · [Backend] Servicio y endpoints para cambiar la etapa de una postulación
 
 | Campo | Valor |
 |---|---|
@@ -557,34 +954,31 @@ Dado una postulación que pasó por ENTREVISTA y terminó en RECHAZADO, cuando c
 | **Historia** | HU-02 |
 | **Prioridad** | Alta |
 | **Estimación** | 3 puntos |
-| **Dependencias** | T-01; autenticación (HU-00) |
+| **Dependencias** | T-01 |
 
-**Descripción.** Implementar la regla de negocio de cambio de etapa y el endpoint `PATCH /applications/{application_id}/stage` descrito en la sección 4.
+**Descripción.** Implementar la regla de negocio de cambio de etapa en la capa de servicios y exponerla en la API JSON (`PATCH /api/v1/applications/{application_id}/stage`, sección 4) y en la web (`PATCH /applications/{application_id}/stage`, que devuelve un fragmento HTMX).
 
 **Tareas**
 
-1. Crear `services/stages.py` con `change_stage(db, application, to_stage, note) -> bool`:
+1. En `modules/applications/service.py`, crear `change_stage(db, user, application_id, to_stage, note) -> bool`:
+   - Busca la postulación filtrando por `application_id` y `user_id`; si no existe, lanza `ApplicationNotFound`.
    - Si `to_stage == application.current_stage`, no hace nada y devuelve `False`.
-   - En otro caso, crea el registro de `StageHistory`, actualiza `current_stage`, `last_activity_at` y `updated_at` en una sola transacción y devuelve `True`.
-2. Crear el esquema Pydantic `StageChangeIn` (`to_stage: Stage`, `note: str | None` con máximo 500 caracteres).
-3. Crear el endpoint en `routers/applications.py`:
-   - Requiere usuario autenticado y token CSRF válido.
-   - Busca la postulación filtrando por `id` y `user_id`; si no existe, responde 404.
-   - Llama al servicio y responde `200` con el fragmento `partials/stage_block.html` (etapa e historial).
-   - Si falta HTMX, redirige (`303`) al detalle.
-4. Registrar en logs el cambio (id de postulación, etapa anterior y nueva), sin datos personales.
+   - En otro caso, crea el registro de `StageHistory` y actualiza `current_stage`, `last_activity_at` y `updated_at` en una sola transacción, y devuelve `True`. Si `applied_at` está vacía y `to_stage` no es `saved`, `withdrawn` ni `no_response`, también le asigna la fecha de hoy (zona horaria local).
+2. Crear el esquema Pydantic `StageChangeIn` (`to_stage: Stage`, `note: str | None` con máximo 500 caracteres) en `modules/applications/schemas.py`.
+3. Crear el endpoint JSON en `modules/applications/api.py`: recibe el usuario actual de `core/dependencies.py`, llama al servicio y responde `200` con el detalle; traduce `ApplicationNotFound` a `404`.
+4. Crear la ruta web en `modules/applications/web.py`: con cabecera `HX-Request` responde `200` con el fragmento `partials/stage_block.html` (etapa e historial); sin HTMX, redirige (`303`) al detalle.
+5. Registrar en logs el cambio (id de postulación, etapa anterior y nueva), sin datos personales.
 
 **Criterios de aceptación**
 
-- Cumple los criterios 2 a 5 de HU-02.
+- Cumple los criterios 2 a 5, 7 y 8 de HU-02.
 - Una postulación de otro usuario devuelve 404.
 - Una etapa fuera del enum devuelve 422.
-- Sin sesión devuelve 401 o redirige al inicio de sesión.
 
 **Definición de terminado**
 
-- Pruebas unitarias del servicio (cambio válido, misma etapa, reapertura desde estado final).
-- Pruebas de integración del endpoint (200, 404, 422, 401).
+- Pruebas unitarias del servicio (cambio válido, misma etapa, reapertura desde un cierre, paso de `saved` a `applied` con y sin fecha previa, salto de `saved` a `hr_interview`, descarte de `saved` a `withdrawn` sin fecha, postulación de otro usuario).
+- Pruebas de integración de la API (200, 404, 422) y de la ruta web (fragmento con HTMX, 303 sin HTMX).
 - Endpoint visible en `/docs`.
 - PR aprobado con CI en verde.
 
@@ -603,15 +997,14 @@ Dado una postulación que pasó por ENTREVISTA y terminó en RECHAZADO, cuando c
 
 **Tareas**
 
-1. Crear `partials/stage_select.html`: un `<select name="to_stage">` con las etapas en español agrupadas en "En proceso" y "Cerrada", con la etapa actual preseleccionada.
+1. Crear `partials/stage_select.html`: un `<select name="to_stage">` con las etiquetas en español de la sección 3.2, agrupadas en "En proceso" y "Cerrada" (cierres positivo y negativo), con la etapa actual preseleccionada.
 2. Configurar HTMX en el selector:
    - `hx-patch="/applications/{id}/stage"`, `hx-trigger="change"`, `hx-target="#application-{id}-stage"`, `hx-swap="outerHTML"`.
    - Indicador de carga con `hx-indicator`.
 3. En el detalle, añadir un campo de nota opcional que se envía junto al cambio (`hx-include`).
-4. Crear `partials/stage_block.html` con la insignia de etapa (color por grupo: proceso, oferta/contratado, cierre) y la línea de tiempo del historial.
-5. Incluir el token CSRF para HTMX en `base.html` mediante `hx-headers`.
-6. Mostrar un mensaje de error en línea si la respuesta es 4xx/5xx (evento `htmx:responseError`).
-7. Verificar el diseño responsive (móvil y escritorio) y la accesibilidad: `<label>` asociado al selector y foco visible.
+4. Crear `partials/stage_block.html` con la insignia de etapa (color por grupo: en proceso, cierre positivo y cierre negativo) y la línea de tiempo del historial.
+5. Mostrar un mensaje de error en línea si la respuesta es 4xx/5xx (evento `htmx:responseError`).
+6. Verificar el diseño responsive (móvil y escritorio) y la accesibilidad: `<label>` asociado al selector y foco visible.
 
 **Criterios de aceptación**
 

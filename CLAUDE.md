@@ -12,7 +12,7 @@ Es el proyecto final del curso AI4Devs, con entregas por fases (documentación, 
 
 - **Un solo usuario y sin autenticación.** El módulo `auth`, la sesión por cookie y el token Bearer son **post-MVP**. No los implementes salvo que se pida.
 - **Preparado para multiusuario.** Las tablas principales llevan `user_id` y los servicios reciben el usuario actual como parámetro. En el MVP, `core/dependencies.py` devuelve siempre el usuario único que crea `seed.py`.
-- **Historias del MVP:** registrar postulación (HU-01), cambiar etapa con historial (HU-02), seguimientos y vencidos, y métricas (HU-05). Ver la sección 5 de `readme.md`.
+- **Historias del MVP:** registrar postulación (HU-01), cambiar etapa con historial (HU-02), seguimientos y vencidos (HU-03), y métricas (HU-05). Ver la sección 5 de `readme.md`.
 - **Opcional:** contactos y prellenado desde el texto de una vacante. Solo si se pide.
 
 ## Stack
@@ -87,10 +87,3 @@ ruff check . && ruff format .    # lint y formato
 - Escribe primero las pruebas del servicio (unitarias) y después las del adaptador (integración).
 - No agregues dependencias nuevas sin mencionarlo.
 - No modifiques `readme.md` ni `prompts.md` salvo que se pida.
-
-## Pendientes por definir en `readme.md` (pregunta antes de asumir)
-
-- **Nombres de las etapas.** HU-01 usa `APLICADO` y HU-05 usa `ENTREVISTA` y `RECHAZADO`, mientras que HU-02 menciona Rechazado, Retirado y Sin respuesta. Falta fijar la lista final de etapas y estados de cierre.
-- **Métricas.** HU-05 remite a "la sección 4.7" para la definición de cada métrica, pero esa sección no existe todavía.
-- **Criterio de éxito del MVP** (sección 1.1) vacío.
-- **Secciones 3 (modelo de datos) y 4 (API) sin completar.** Al implementarlas, incluir `user_id` en las tablas principales.
