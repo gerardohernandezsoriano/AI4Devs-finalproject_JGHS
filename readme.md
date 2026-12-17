@@ -65,7 +65,49 @@ N7	Que su información de búsqueda sea privada y esté disponible desde cualqui
 > Proporciona imágenes y/o videotutorial mostrando la experiencia del usuario desde que aterriza en la aplicación, pasando por todas las funcionalidades principales.
 
 ### **1.4. Instrucciones de instalación:**
-> Documenta de manera precisa las instrucciones para instalar y poner en marcha el proyecto en local (librerías, backend, frontend, servidor, base de datos, migraciones y semillas de datos, etc.)
+
+**Requisitos:** Git, Python 3.12 o superior y Docker con Docker Compose. El puerto 5432 debe estar libre para PostgreSQL y el 8000 para la aplicación.
+
+Los comandos son para Linux o macOS. En Windows se pueden usar desde WSL.
+
+```bash
+# 1. Descargar el proyecto
+git clone https://github.com/gerardohernandezsoriano/AI4Devs-finalproject_JGHS.git
+cd AI4Devs-finalproject_JGHS
+
+# 2. Crear el entorno virtual e instalar las dependencias
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+
+# 3. Crear la configuración local
+cp .env.example .env
+
+# 4. Iniciar PostgreSQL y esperar a que esté listo
+docker compose up -d --wait db
+
+# 5. Crear las tablas y el usuario único
+alembic upgrade head
+postulatrack seed
+
+# 6. Iniciar la aplicación
+uvicorn app.main:app --reload
+```
+
+La aplicación queda en <http://localhost:8000> y la documentación de la API en <http://localhost:8000/docs>. No hay que compilar el frontend: HTMX se sirve desde `app/static/`.
+
+**Pruebas y lint**
+
+```bash
+pytest
+ruff check . && ruff format --check .
+```
+
+Las pruebas necesitan PostgreSQL iniciado. Usan una base de datos aparte, `postulatrack_test`, que se borra y se crea de nuevo en cada ejecución.
+
+**Con Docker para todo:** `docker compose --profile app up --build` inicia PostgreSQL y la aplicación, y aplica las migraciones. La primera vez hay que crear el usuario con `docker compose exec app postulatrack seed`.
+
+**Detener:** `docker compose --profile app down` conserva los datos. Si se añade `-v`, también se borran.
 
 ---
 
@@ -166,6 +208,7 @@ AI4Devs-finalproject_JGHS/
 │   │   ├── config.py              #   Configuración desde variables de entorno
 │   │   ├── database.py            #   Motor, sesión y transacciones (SQLAlchemy 2.0 + psycopg 3)
 │   │   ├── security.py            #   Contraseña de acceso al sitio y control de origen; hash, sesión y token Bearer (post-MVP)
+│   │   ├── models.py              #   Modelo AppUser (tabla app_user), dueño de los datos
 │   │   ├── dependencies.py        #   Dependencias de FastAPI (sesión de BD, usuario actual; en el MVP, el usuario único)
 │   │   └── errors.py              #   Excepciones de negocio y su traducción a HTML, JSON o consola
 │   ├── modules/                   # Un paquete por módulo de negocio
@@ -190,8 +233,8 @@ AI4Devs-finalproject_JGHS/
 │   │   ├── follow_ups/
 │   │   ├── metrics/
 │   │   └── partials/              #   Fragmentos que devuelve HTMX (tarjeta, columna, historial, alertas)
-│   ├── static/                    # CSS, iconos y el JS mínimo
-│   └── seed.py                    # Datos de ejemplo para desarrollo y demo
+│   ├── static/                    # CSS, iconos, el JS mínimo y HTMX (vendor/)
+│   └── seed.py                    # Usuario único y datos de ejemplo para desarrollo y demo
 ├── migrations/                    # Migraciones de Alembic (versiones del esquema de PostgreSQL)
 │   └── versions/
 ├── tests/
@@ -217,7 +260,7 @@ AI4Devs-finalproject_JGHS/
 | Carpeta | Propósito |
 |---|---|
 | `app/` | Código de la aplicación: un único proceso FastAPI más el punto de entrada de la CLI. |
-| `app/core/` | Piezas transversales que usan todas las capas: configuración, conexión y transacciones de la base de datos, seguridad y manejo de errores. No contiene reglas de negocio. |
+| `app/core/` | Piezas transversales que usan todas las capas: configuración, conexión y transacciones de la base de datos, usuario dueño de los datos, seguridad y manejo de errores. No contiene reglas de negocio. |
 | `app/modules/` | Corazón del monolito modular. Cada subcarpeta es un módulo de negocio autocontenido con sus tres capas. Un módulo solo usa a otro a través de su `service.py`, nunca a través de sus modelos o repositorios. |
 | `app/modules/<módulo>/web.py` · `api.py` · `cli.py` | Capa de presentación: adaptadores de entrada para el navegador (HTML/HTMX), los clientes HTTP (JSON) y la terminal. No contienen lógica de negocio. |
 | `app/modules/<módulo>/service.py` | Capa de servicios: reglas de negocio (máquina de estados, seguimientos vencidos, métricas). No conoce HTTP ni la terminal, por eso la comparten web, API y CLI. |
@@ -1034,7 +1077,7 @@ paths:
 | **Historia** | HU-01, HU-02 |
 | **Prioridad** | Alta |
 | **Estimación** | 3 puntos |
-| **Dependencias** | Proyecto base con conexión a PostgreSQL y tabla `app_user` creada |
+| **Dependencias** | T-00: proyecto base con conexión a PostgreSQL y tabla `app_user` creada |
 
 **Descripción.** Crear los modelos SQLAlchemy y la migración de Alembic para las tablas `application` y `stage_history` y los enums asociados, según la sección 3.
 
@@ -1043,7 +1086,7 @@ paths:
 1. Definir los enums `job_source`, `work_mode`, `priority` y `stage` como `enum.StrEnum` de Python y tipos `ENUM` de PostgreSQL. `stage` y sus grupos viven en `modules/applications/stages.py`.
 2. Crear el modelo `Application` en `modules/applications/models.py` con todas las columnas (incluidas `posted_at` y `applied_at`, ambas opcionales y sin valor por defecto en la base de datos), valores por defecto y restricciones `CHECK` de salario.
 3. Crear el modelo `StageHistory` con FK `ON DELETE CASCADE` y `CHECK (from_stage IS DISTINCT FROM to_stage)`.
-4. Definir relaciones: `AppUser.applications` y `Application.stage_history` (ordenada por `changed_at` desc).
+4. Definir la relación `Application.stage_history` (ordenada por `changed_at` desc). `Application.user_id` es solo una llave foránea: `AppUser` vive en `core/` y no debe depender de un módulo.
 5. Crear índices `(user_id, current_stage)`, `(user_id, last_activity_at)` y `(application_id, changed_at)`.
 6. Generar la migración con `alembic revision --autogenerate`, revisarla a mano e incluir la creación y eliminación de los enums en `upgrade`/`downgrade`.
 7. Añadir a `seed.py` 10 postulaciones de ejemplo en distintas etapas con su historial, incluida al menos una en `saved` sin `applied_at`, todas del usuario único.
