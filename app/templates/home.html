@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Tus postulaciones</h1>
+<p>Hola{% if user.name %}, {{ user.name }}{% endif %}. Aquí verás tus postulaciones.</p>
+{% endblock %}

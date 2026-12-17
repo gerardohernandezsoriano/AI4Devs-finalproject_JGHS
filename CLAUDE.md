@@ -33,7 +33,7 @@ Una sola aplicación FastAPI sirve las vistas HTML (con HTMX), la API JSON (`/ap
 app/
 ├── main.py            # app FastAPI: monta web (/) y API (/api/v1)
 ├── cli.py             # entrada de la CLI (Typer)
-├── core/              # config, database, security, dependencies, errors
+├── core/              # config, database, models (AppUser), security, dependencies, errors
 ├── modules/<módulo>/  # applications, follow_ups, metrics, contacts (opcional), auth (post-MVP)
 │   ├── web.py         # presentación: vistas HTML / fragmentos HTMX
 │   ├── api.py         # presentación: endpoints JSON
@@ -69,10 +69,10 @@ tests/integration/     # api/, web/, cli/ contra PostgreSQL real
 
 ## Comandos
 
-> Se irán confirmando conforme se cree el proyecto. Si un comando no existe todavía, créalo o avisa.
+> Todos funcionan salvo `postulatrack followups`, que llega con HU-03. Por ahora `seed` solo crea el usuario único.
 
 ```bash
-docker compose up -d db          # PostgreSQL 16 local
+docker compose up -d --wait db   # PostgreSQL 16 local
 pip install -e ".[dev]"          # dependencias y comando `postulatrack`
 alembic upgrade head             # migraciones
 postulatrack seed                # usuario único y datos de ejemplo

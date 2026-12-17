@@ -1,0 +1,35 @@
+name: postulatrack
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postulatrack
+      POSTGRES_PASSWORD: postulatrack
+      POSTGRES_DB: postulatrack
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postulatrack -d postulatrack"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Only with: docker compose --profile app up --build
+  app:
+    profiles: ["app"]
+    build: .
+    environment:
+      ENVIRONMENT: local
+      DATABASE_URL: postgresql+psycopg://postulatrack:postulatrack@db:5432/postulatrack
+      APP_TIMEZONE: America/Mexico_City
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db_data:
