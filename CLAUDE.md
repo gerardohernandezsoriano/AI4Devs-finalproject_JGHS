@@ -63,6 +63,7 @@ tests/integration/     # api/, web/, cli/ contra PostgreSQL real
 
 - Código, nombres de variables, tablas y commits **en inglés**. Textos de la interfaz **en español**.
 - Las peticiones HTMX (cabecera `HX-Request`) reciben fragmentos de `templates/partials/`; las demás reciben la página completa.
+- Las rutas de `web.py` leen datos de formulario, no JSON, y devuelven los errores `409` y `422` como fragmento HTML. `base.html` configura `responseHandling` para que HTMX 2 los inserte. Ver la sección 2.3 de `readme.md`.
 - Las fechas se guardan en UTC (`timestamptz`) y se muestran en la zona horaria local.
 - Ramas `feature/<ticket>` y Pull Requests a `main`.
 

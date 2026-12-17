@@ -237,6 +237,25 @@ AI4Devs-finalproject_JGHS/
 4. Las migraciones son la única forma de cambiar el esquema de la base de datos.
 5. **Preparado para multiusuario:** aunque el MVP es de un solo usuario, las tablas principales incluyen `user_id` y los servicios reciben el usuario actual como parámetro. En el MVP, `dependencies.py` devuelve siempre el usuario único (creado por `seed.py`); en la fase posterior, el módulo `auth` lo sustituye por el usuario autenticado sin tocar servicios ni modelos.
 
+**Formularios y errores con HTMX**
+
+HTMX 2 envía los datos como formulario (`application/x-www-form-urlencoded`), no como JSON, y por defecto no inserta en la página las respuestas `4xx` y `5xx`. Por eso:
+
+1. Las rutas de `web.py` leen los datos del formulario y los validan con los esquemas Pydantic del módulo. Los campos opcionales vacíos llegan como texto vacío y se convierten en `None`. Solo `api.py` recibe JSON.
+2. Si la validación falla, `web.py` responde `422` con el fragmento HTML del formulario, los mensajes y los valores que escribió el usuario, no con el JSON de error de FastAPI. Un posible duplicado responde `409` con el aviso y la opción de confirmar.
+3. `base.html` configura HTMX para que inserte las respuestas `409` y `422`. Los demás errores no se insertan y muestran un mensaje general mediante el evento `htmx:responseError`:
+
+```html
+<meta name="htmx-config" content='{"responseHandling": [
+  {"code": "204", "swap": false},
+  {"code": "[23]..", "swap": true},
+  {"code": "409|422", "swap": true},
+  {"code": "[45]..", "swap": false, "error": true}
+]}'>
+```
+
+FastAPI necesita la dependencia `python-multipart` para leer formularios.
+
 ### **2.4. Infraestructura y despliegue**
 
 > Diseño previsto: se confirmará cuando exista el primer despliegue.
@@ -340,6 +359,7 @@ Las pruebas de integración usan PostgreSQL real, porque el modelo depende de ti
 | **Etapas (HU-02)** | Cambio válido; misma etapa sin historial; reapertura desde un cierre; salto de `saved` a `hr_interview` con fecha de hoy; descarte de `saved` a `withdrawn` sin fecha. |
 | **Seguimientos (HU-03)** | Vencido ayer, hoy y mañana; completado deja de aparecer; actualiza la última actividad; mismo resultado en web y CLI. |
 | **Métricas (HU-05)** | Conjunto conocido de postulaciones; sin postulaciones; entrevista que terminó en `rejected`; `saved` sin fecha no cuenta; extremos del rango de fechas. |
+| **Formularios web** | Datos enviados como formulario; opcionales vacíos guardados como `NULL`; `422` con fragmento HTML, mensajes y valores escritos; `409` con aviso de duplicado. |
 | **Seguridad** | `401` sin credenciales en web, API y `/docs`; `/health` accesible; arranque fallido en producción sin credenciales; `403` con `Origin` ajeno; `404` para recursos de otro usuario. |
 | **Base de datos** | Restricciones de T-01 y migraciones de ida y vuelta (`upgrade` y `downgrade`). |
 
@@ -1062,7 +1082,7 @@ paths:
    - En otro caso, crea el registro de `StageHistory` y actualiza `current_stage`, `last_activity_at` y `updated_at` en una sola transacción, y devuelve `True`. Si `applied_at` está vacía y `to_stage` no es `saved`, `withdrawn` ni `no_response`, también le asigna la fecha de hoy (zona horaria local).
 2. Crear el esquema Pydantic `StageChangeIn` (`to_stage: Stage`, `note: str | None` con máximo 500 caracteres) en `modules/applications/schemas.py`.
 3. Crear el endpoint JSON en `modules/applications/api.py`: recibe el usuario actual de `core/dependencies.py`, llama al servicio y responde `200` con el detalle; traduce `ApplicationNotFound` a `404`.
-4. Crear la ruta web en `modules/applications/web.py`: con cabecera `HX-Request` responde `200` con el fragmento `partials/stage_block.html` (etapa e historial); sin HTMX, redirige (`303`) al detalle.
+4. Crear la ruta web en `modules/applications/web.py`, que lee `to_stage` y `note` como datos de formulario, no como JSON (sección 2.3). Con cabecera `HX-Request` responde `200` con el fragmento `partials/stage_block.html` (etapa e historial); sin HTMX, redirige (`303`) al detalle. Si los datos no son válidos, responde `422` con el mismo fragmento, la etapa actual sin cambios y el mensaje de error.
 5. Registrar en logs el cambio (id de postulación, etapa anterior y nueva), sin datos personales.
 
 **Criterios de aceptación**
@@ -1074,7 +1094,7 @@ paths:
 **Definición de terminado**
 
 - Pruebas unitarias del servicio (cambio válido, misma etapa, reapertura desde un cierre, paso de `saved` a `applied` con y sin fecha previa, salto de `saved` a `hr_interview`, descarte de `saved` a `withdrawn` sin fecha, postulación de otro usuario).
-- Pruebas de integración de la API (200, 404, 422) y de la ruta web (fragmento con HTMX, 303 sin HTMX).
+- Pruebas de integración de la API (200, 404, 422) y de la ruta web con datos de formulario (fragmento con HTMX, 303 sin HTMX, 422 con fragmento HTML).
 - Endpoint visible en `/docs`.
 - PR aprobado con CI en verde.
 
@@ -1099,7 +1119,10 @@ paths:
    - Indicador de carga con `hx-indicator`.
 3. En el detalle, añadir un campo de nota opcional que se envía junto al cambio (`hx-include`).
 4. Crear `partials/stage_block.html` con la insignia de etapa (color por grupo: en proceso, cierre positivo y cierre negativo) y la línea de tiempo del historial.
-5. Mostrar un mensaje de error en línea si la respuesta es 4xx/5xx (evento `htmx:responseError`).
+5. Mostrar los errores:
+   - Añadir a `base.html` la configuración `responseHandling` de la sección 2.3, para que HTMX inserte las respuestas `409` y `422`.
+   - En un `422`, el fragmento recibido ya trae el mensaje y la etapa actual.
+   - En los demás errores (evento `htmx:responseError`) y en los fallos de red (`htmx:sendError`), mostrar un mensaje en línea y devolver el selector a la etapa anterior.
 6. Verificar el diseño responsive (móvil y escritorio) y la accesibilidad: `<label>` asociado al selector y foco visible.
 
 **Criterios de aceptación**
